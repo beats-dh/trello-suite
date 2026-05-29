@@ -1,0 +1,153 @@
+// Configuração centralizada com validação fail-fast.
+//
+// Cada app (mcp, webhook, agent) chama APENAS o loader de que precisa, então
+// rodar o MCP não exige as env vars do webhook nem do agent, e vice-versa.
+// Todo acesso a process.env deve passar por aqui.
+
+import "dotenv/config";
+import type { ClaudeEffort, ClaudeRoutingConfig } from "./claude/types.js";
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function required(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) {
+    throw new Error(`Variável de ambiente obrigatória ausente: ${name}`);
+  }
+  return value;
+}
+
+function optional(name: string, fallback: string): string {
+  const value = process.env[name]?.trim();
+  return value || fallback;
+}
+
+function optionalRaw(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  return value || undefined;
+}
+
+function parsePort(raw: string): number {
+  const port = Number.parseInt(raw, 10);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`PORT inválido: "${raw}"`);
+  }
+  return port;
+}
+
+const EFFORTS: readonly ClaudeEffort[] = ["low", "medium", "high", "xhigh", "max"];
+
+function effort(name: string, fallback: ClaudeEffort): ClaudeEffort {
+  const value = process.env[name]?.trim().toLowerCase();
+  if (!value) return fallback;
+  if ((EFFORTS as readonly string[]).includes(value)) return value as ClaudeEffort;
+  throw new Error(`${name} inválido: ${value}. Esperado um de: ${EFFORTS.join(", ")}`);
+}
+
+function optionalPositiveInt(name: string, fallback: number): number {
+  const value = process.env[name]?.trim();
+  if (!value) return fallback;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`${name} inválido: ${value}. Esperado inteiro positivo.`);
+  }
+  return parsed;
+}
+
+function optionalPositiveDecimal(name: string): string | undefined {
+  const value = process.env[name]?.trim();
+  if (!value) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`${name} inválido: ${value}. Esperado número positivo.`);
+  }
+  return value;
+}
+
+// ── Trello (compartilhado pelos 3 apps) ──────────────────────────────────────
+
+export interface TrelloConfig {
+  apiKey: string;
+  token: string;
+  /** Opcional: trava o serviço a um único board (MCP, busca escopada). */
+  boardId?: string;
+}
+
+export function loadTrelloConfig(requireBoard = false): TrelloConfig {
+  return {
+    apiKey: required("TRELLO_API_KEY"),
+    token: required("TRELLO_TOKEN"),
+    boardId: requireBoard ? required("TRELLO_BOARD_ID") : optionalRaw("TRELLO_BOARD_ID"),
+  };
+}
+
+// ── Webhook bot ───────────────────────────────────────────────────────────--
+
+export interface WebhookConfig {
+  trello: Omit<TrelloConfig, "boardId"> & { boardId: string; memberId: string };
+  repo: { path: string; branch: string };
+  server: { port: number; ngrokUrl: string };
+  claude: { sessionId: string; model: string };
+  git: { userName: string; userEmail: string };
+}
+
+export function loadWebhookConfig(): WebhookConfig {
+  const trello = loadTrelloConfig(true);
+  return {
+    trello: { ...trello, boardId: trello.boardId!, memberId: required("TRELLO_MEMBER_ID") },
+    repo: {
+      path: required("WEBHOOK_REPO_PATH"),
+      branch: optional("WEBHOOK_REPO_BRANCH", "main"),
+    },
+    server: {
+      port: parsePort(optional("PORT", "3000")),
+      ngrokUrl: required("NGROK_URL"),
+    },
+    claude: {
+      sessionId: required("BOT_SESSION_ID"),
+      model: optional("WEBHOOK_CLAUDE_MODEL", "claude-opus-4-7[1m]"),
+    },
+    git: {
+      userName: optional("GIT_USER_NAME", "Claude Bot"),
+      userEmail: optional("GIT_USER_EMAIL", "claude-bot@local"),
+    },
+  };
+}
+
+// ── Agent (CLI) ───────────────────────────────────────────────────────────--
+
+export interface AgentConfig {
+  trello: TrelloConfig;
+  clientRepoPath: string;
+  baseBranch: string;
+  claude: ClaudeRoutingConfig;
+}
+
+export function loadAgentConfig(): AgentConfig {
+  return {
+    trello: loadTrelloConfig(false),
+    clientRepoPath: required("AGENT_REPO_PATH"),
+    baseBranch: optional("AGENT_BASE_BRANCH", "main"),
+    claude: {
+      classify: {
+        model: optional("CLAUDE_CLASSIFY_MODEL", "haiku"),
+        effort: effort("CLAUDE_CLASSIFY_EFFORT", "low"),
+      },
+      simple: {
+        model: optional("CLAUDE_SIMPLE_MODEL", "haiku"),
+        effort: effort("CLAUDE_SIMPLE_EFFORT", "low"),
+      },
+      medium: {
+        model: optional("CLAUDE_MEDIUM_MODEL", "sonnet"),
+        effort: effort("CLAUDE_MEDIUM_EFFORT", "medium"),
+      },
+      complex: {
+        model: optional("CLAUDE_COMPLEX_MODEL", "sonnet"),
+        effort: effort("CLAUDE_COMPLEX_EFFORT", "medium"),
+      },
+      fallbackModel: optionalRaw("CLAUDE_FALLBACK_MODEL"),
+      maxBudgetUsd: optionalPositiveDecimal("CLAUDE_MAX_BUDGET_USD"),
+      classifyDescriptionChars: optionalPositiveInt("CLAUDE_CLASSIFY_DESC_CHARS", 1200),
+    },
+  };
+}
