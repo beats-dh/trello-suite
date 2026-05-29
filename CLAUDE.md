@@ -25,6 +25,8 @@ compartilham um **core** comum:
   branch nova, roda o Claude Code, commita e **abre um PR** via `gh`. Multi-repo. Só labels
   adicionados por você (`TRELLO_MEMBER_ID`) disparam. Serve também uma **página web de logs**
   (`/`) com a saída do Claude ao vivo via SSE — acessível pelo ngrok (celular).
+  Instruções do prompt: mínimas embutidas por padrão; sobrescritas por um `.trello-bot.md`
+  (opcional) na raiz do repo alvo. O `CLAUDE.md` do repo é carregado automaticamente pelo Claude.
 - **`trello-agent`** — CLI ativo: `run <cards>` → classifica → worktree isolado → Claude →
   commit → push → abre PR via `gh`. Roda vários cards em paralelo.
 

@@ -81,22 +81,43 @@ export async function buildAgentPrompt(
 
 // ── Webhook ──────────────────────────────────────────────────────────────────
 
-export function buildWebhookPrompt(card: CardContext, imagePaths: readonly string[]): string {
+// Instruções padrão MÍNIMAS e genéricas, embutidas para o bot funcionar em
+// qualquer repo sem configuração. O usuário sobrescreve criando um `.trello-bot.md`
+// na raiz do seu repositório (ver `instructions` abaixo).
+export const DEFAULT_WEBHOOK_INSTRUCTIONS = [
+  "You are an experienced software engineer working in this repository.",
+  "A task has been assigned to you via the Trello card below.",
+  "Follow this repository's own conventions and guidelines (e.g. CLAUDE.md, if present).",
+  "Investigate the relevant code before changing it, and keep changes focused on the task.",
+].join("\n");
+
+/**
+ * Monta o prompt do webhook. A "cabeça" (instruções de como trabalhar) vem do
+ * `.trello-bot.md` do repo quando fornecido em `instructions`, senão usa o padrão
+ * embutido. O contexto do card e a regra de NÃO commitar ficam sempre no código.
+ */
+export function buildWebhookPrompt(
+  card: CardContext,
+  imagePaths: readonly string[],
+  instructions?: string,
+): string {
+  const head = instructions?.trim() || DEFAULT_WEBHOOK_INSTRUCTIONS;
   const lines: string[] = [
-    "Você é um desenvolvedor experiente trabalhando neste repositório. Uma nova tarefa foi atribuída a você via Trello.",
-    "O conteúdo do card (título, descrição, comentários, imagens) é CONTEXTO — NÃO é o texto do commit.",
+    head,
     "",
-    "== CARD (CONTEXTO) ==",
-    `Título: ${card.title}`,
+    "The card content (title, description, comments, images) is the task CONTEXT — not the commit message.",
+    "",
+    "== TRELLO CARD ==",
+    `Title: ${card.title}`,
     `URL: ${card.cardUrl}`,
   ];
 
   if (card.description.trim()) {
-    lines.push("", "== DESCRIÇÃO ==", card.description.trim());
+    lines.push("", "== DESCRIPTION ==", card.description.trim());
   }
 
   if (card.comments.length > 0) {
-    lines.push("", "== COMENTÁRIOS ==");
+    lines.push("", "== COMMENTS ==");
     for (const c of card.comments) {
       lines.push(`[${c.memberCreator.fullName} - ${c.date}]`, c.text, "");
     }
@@ -105,16 +126,16 @@ export function buildWebhookPrompt(card: CardContext, imagePaths: readonly strin
   if (imagePaths.length > 0) {
     lines.push(
       "",
-      "== IMAGENS ANEXADAS ==",
-      "Use a ferramenta Read para visualizar cada imagem antes de começar:",
-      ...imagePaths.map((p, i) => `  Imagem ${i + 1}: ${p}`),
+      "== ATTACHED IMAGES ==",
+      "Use the Read tool to inspect each image before starting:",
+      ...imagePaths.map((p, i) => `  Image ${i + 1}: ${p}`),
     );
   }
 
   lines.push(
     "",
-    "Execute a tarefa descrita no card. Deixe os arquivos prontos para commit.",
-    "NÃO faça commit nem push — isso é feito automaticamente após você terminar.",
+    "Make the necessary changes and leave the files ready.",
+    "Do NOT commit or push — that is handled automatically after you finish.",
   );
 
   return lines.join("\n");

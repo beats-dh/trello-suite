@@ -92,6 +92,17 @@ Aponte o servidor MCP para o bin compilado (ajuste o caminho absoluto):
 > O prompt do agent fica em [`prompt.md`](prompt.md) — edite-o para descrever o seu projeto
 > e as suas convenções.
 
+### Instruções do webhook por repositório (`.trello-bot.md`)
+
+O webhook usa instruções mínimas embutidas por padrão (funciona em qualquer repo sem config).
+Para customizar **por repositório**, crie um arquivo `.trello-bot.md` na **raiz do repo alvo**
+(o que o bot edita) e faça commit dele na branch base. Quando presente, o conteúdo dele entra
+no prompt do Claude no lugar do texto padrão. Veja [`.trello-bot.example.md`](.trello-bot.example.md).
+
+O Claude também carrega automaticamente o `CLAUDE.md` do repo — então a eficácia específica do
+seu projeto vem do CLAUDE.md + (opcionalmente) do `.trello-bot.md`. A regra de commit/push é sempre
+do bot (não coloque isso no `.trello-bot.md`).
+
 ## Arquitetura e convenções
 
 Veja [`CLAUDE.md`](CLAUDE.md) para a estrutura do projeto, convenções de código e o protocolo
