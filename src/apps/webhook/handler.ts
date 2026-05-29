@@ -1,33 +1,48 @@
-// Entry point do webhook: valida o evento do Trello, puxa contexto extra da API
-// REST e delega a execução ao runner. I/O fica aqui — a orquestração é linear para
-// o fluxo ser óbvio à primeira vista.
+// Entry point do webhook: valida o evento do Trello, resolve em qual repo o card
+// deve ser trabalhado, puxa o contexto da API REST e delega ao runner.
+//
+// Roteamento (gatilho = label adicionado a um card, por mim):
+//   1. Se o label adicionado bate com o `label` de uma rota → usa essa rota.
+//   2. Senão, se o label adicionado === label-gatilho genérico → escolhe a rota
+//      cujo `boardId` é o board do card.
+//   3. Senão → ignora.
 
 import type { Request, Response, NextFunction } from "express";
-import type { WebhookConfig } from "../../core/config.js";
+import type { RepoRoute, WebhookConfig } from "../../core/config.js";
 import type { TrelloClient } from "../../core/trello/client.js";
-import { TRELLO_EVENT_COMMENT_CARD } from "../../core/constants.js";
+import { TRELLO_EVENT_ADD_LABEL } from "../../core/constants.js";
 import { log } from "../../core/logger.js";
 import { fetchAttachments, fetchCard, fetchComments } from "../../core/trello/cards.js";
 import { runClaudeOnRepo } from "./runner.js";
 import type { CardContext, TrelloAction, TrelloWebhookPayload } from "../../core/trello/types.js";
 
-/** Placeholder para futura validação HMAC. */
 export function verifyWebhook(_req: Request, _res: Response, next: NextFunction): void {
   next();
 }
 
-/** True quando a action é um comentário "ok" (sinal de aprovação) que EU autorei.
- *  Se o card está atribuído a mim é verificado depois, ao buscar o card completo.
- *  Apenas a palavra exata "ok" (case-insensitive, trim) conta como sinal — qualquer
- *  outro comentário é ignorado para discussão no card não disparar o bot. */
-function isStartSignalFromMe(action: TrelloAction | undefined, memberId: string): boolean {
-  if (!action) return false;
-  if (action.type !== TRELLO_EVENT_COMMENT_CARD) return false;
-  if (action.memberCreator?.id !== memberId) return false;
-  return action.data.text?.trim().toLowerCase() === "ok";
+/** Resolve a rota de repo para um evento de label, ou undefined se não dispara.
+ *  Só labels adicionados por mim (memberId) contam, evitando que terceiros disparem. */
+export function resolveRoute(action: TrelloAction | undefined, cfg: WebhookConfig): RepoRoute | undefined {
+  if (!action) return undefined;
+  if (action.type !== TRELLO_EVENT_ADD_LABEL) return undefined;
+  if (action.memberCreator?.id !== cfg.trello.memberId) return undefined;
+
+  const labelName = action.data.label?.name?.trim().toLowerCase();
+  if (!labelName) return undefined;
+
+  // 1. Label específico de um repo.
+  const byLabel = cfg.repos.find((r) => r.label && r.label === labelName);
+  if (byLabel) return byLabel;
+
+  // 2. Label-gatilho genérico + board do card.
+  if (cfg.triggerLabel && labelName === cfg.triggerLabel) {
+    const boardId = action.data.board?.id ?? action.data.card?.idBoard;
+    return cfg.repos.find((r) => r.boardId && r.boardId === boardId);
+  }
+
+  return undefined;
 }
 
-/** Cria o handler do POST /webhook fechado sobre client + config. */
 export function createWebhookHandler(client: TrelloClient, cfg: WebhookConfig) {
   return async function handleTrelloWebhook(req: Request, res: Response): Promise<void> {
     // Responde imediato — Trello impõe timeout de 30s e retenta em non-2xx.
@@ -36,7 +51,8 @@ export function createWebhookHandler(client: TrelloClient, cfg: WebhookConfig) {
     const payload = req.body as TrelloWebhookPayload;
     const action = payload?.action;
 
-    if (!isStartSignalFromMe(action, cfg.trello.memberId)) {
+    const route = resolveRoute(action, cfg);
+    if (!route) {
       if (action) log.info(`Evento ignorado: ${action.type}`);
       return;
     }
@@ -47,10 +63,9 @@ export function createWebhookHandler(client: TrelloClient, cfg: WebhookConfig) {
       return;
     }
 
-    log.step(`Comentário recebido em "${cardStub.name}"`);
+    log.step(`Disparo em "${cardStub.name}" → repo ${route.name}`);
     log.info("Buscando detalhes do card...");
 
-    // Fan-out das três GETs independentes em paralelo para minimizar latência.
     const [card, comments, attachments] = await Promise.all([
       fetchCard(client, cardStub.id),
       fetchComments(client, cardStub.id),
@@ -59,13 +74,8 @@ export function createWebhookHandler(client: TrelloClient, cfg: WebhookConfig) {
 
     if (!card) return;
 
-    // Segundo gate: só prossegue quando o card está atribuído a mim.
-    if (!card.idMembers.includes(cfg.trello.memberId)) {
-      log.info("Card não está atribuído a mim — ignorando.");
-      return;
-    }
-
     const context: CardContext = {
+      cardId: card.id,
       title: card.name,
       description: card.desc ?? "",
       comments,
@@ -75,7 +85,7 @@ export function createWebhookHandler(client: TrelloClient, cfg: WebhookConfig) {
 
     logContextSummary(context);
 
-    await runClaudeOnRepo(cfg, context);
+    await runClaudeOnRepo(cfg, route, context);
   };
 }
 

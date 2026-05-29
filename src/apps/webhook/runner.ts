@@ -1,166 +1,130 @@
-// Orquestra o trabalho do webhook: sincroniza a branch, entrega o contexto do card
-// ao Claude (que faz o trabalho + commita com mensagem autoral), e empurra o
-// resultado. O Claude é dono do COMMIT; o bot é dono do plumbing (pull/push).
+// Orquestra o trabalho do webhook em modo PR: cria um worktree isolado a partir
+// da branch base do repo roteado, entrega o contexto do card ao Claude (que só
+// edita), o bot commita, faz push da branch nova e abre um PR via gh. Worktree
+// isolado => nunca suja a branch base e permite cards simultâneos.
 
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
-import type { WebhookConfig } from "../../core/config.js";
-import { runClaudeSession } from "../../core/claude/runner.js";
+import type { RepoRoute, WebhookConfig } from "../../core/config.js";
+import { runClaude, summarizeClaudeFailure } from "../../core/claude/runner.js";
 import { buildWebhookPrompt } from "../../core/claude/prompt.js";
-import {
-  abortRebase,
-  assertGitRepo,
-  configureIdentity,
-  headSha,
-  pullRebase,
-  pushBranch,
-  syncBranch,
-} from "../../core/git/direct.js";
+import { slugify, downloadImage } from "../../core/trello/cards.js";
+import { addWorktree, removeWorktree, hasChanges, commitAll, pushBranch } from "../../core/git/worktree.js";
+import { assertGitRepo, configureIdentity } from "../../core/git/direct.js";
+import { createPR } from "../../core/git/pr.js";
 import { log } from "../../core/logger.js";
+import { logHub } from "./log-hub.js";
 import type { CardContext } from "../../core/trello/types.js";
 
 const LOG_DIR = path.resolve(process.cwd(), "logs");
 
-export async function runClaudeOnRepo(cfg: WebhookConfig, card: CardContext): Promise<void> {
-  const { path: repoPath, branch } = cfg.repo;
+export async function runClaudeOnRepo(cfg: WebhookConfig, route: RepoRoute, card: CardContext): Promise<void> {
+  const slug = slugify(card.title);
+  const branch = `${route.name}/${slug}`;
+  const runId = `${card.cardId}-${Date.now()}`;
+  const worktreePath = path.join(os.tmpdir(), "trello-webhook", `${card.cardId}-${slug}`);
+  const claudeLog = openLogPath(route.name, slug);
 
-  log.step(`Repositório: ${repoPath}`);
-  log.step(`Branch: ${branch}`);
+  const note = (msg: string): void => {
+    log.step(msg);
+    logHub.append(runId, msg);
+  };
+
+  logHub.startRun({ id: runId, cardName: card.title, repo: route.name, branch });
 
   try {
-    assertGitRepo(repoPath);
+    assertGitRepo(route.path);
   } catch (err) {
-    log.error((err as Error).message);
+    const msg = (err as Error).message;
+    log.error(msg);
+    logHub.endRun(runId, "error", msg);
     return;
   }
 
-  const tempImagePaths = saveImagesToTemp(card);
-
   try {
-    log.step(`Sincronizando branch ${branch}...`);
-    syncBranch(repoPath, branch);
+    note(`Repo ${route.name} (${route.path}) · base ${route.baseBranch}`);
+    note(`Criando worktree em ${worktreePath} → branch ${branch}`);
+    await addWorktree(route.path, worktreePath, branch, route.baseBranch);
 
-    configureIdentity(repoPath, { name: cfg.git.userName, email: cfg.git.userEmail });
+    const imagePaths = await saveImagesToWorktree(card, worktreePath, note);
 
-    const headBefore = headSha(repoPath);
+    const prompt = buildWebhookPrompt(card, imagePaths);
+    note(`Executando Claude (${cfg.claude.model}). Log: ${claudeLog}`);
+    const result = await runClaude(worktreePath, prompt, claudeLog, {
+      model: cfg.claude.model,
+      onOutput: (text) => logHub.append(runId, text),
+    });
 
-    log.step("Executando Claude Code...");
-    const ok = await invokeClaude(cfg, card, tempImagePaths);
-    if (!ok) return;
+    if (result.exitCode !== 0) {
+      const reason = summarizeClaudeFailure(result);
+      log.error(`Claude falhou (exit ${result.exitCode}): ${reason}`);
+      logHub.endRun(runId, "error", `claude exit ${result.exitCode}: ${reason}`);
+      return; // worktree preservado para inspeção
+    }
 
-    const headAfter = headSha(repoPath);
-    if (headAfter === headBefore) {
-      log.info("Nenhum commit feito pelo Claude. Nada a empurrar.");
+    note("Claude terminou. Checando mudanças...");
+    configureIdentity(worktreePath, { name: cfg.git.userName, email: cfg.git.userEmail });
+
+    if (!(await hasChanges(worktreePath))) {
+      log.info("Nenhuma mudança produzida.");
+      logHub.endRun(runId, "no-changes", "sem alterações");
+      await removeWorktree(route.path, worktreePath);
       return;
     }
 
-    pushWithRebaseRetry(repoPath, branch);
-    log.success(`Concluído! Commit(s) enviado(s) para ${branch}.`);
+    note("Commitando...");
+    await commitAll(worktreePath, `${card.title}\n\nCard: ${card.cardUrl}`);
+    note(`Push da branch ${branch}...`);
+    await pushBranch(worktreePath, branch);
+
+    note("Abrindo pull request...");
+    let prUrl: string;
+    try {
+      prUrl = await createPR(worktreePath, route.baseBranch, branch, card.title, `Card: ${card.cardUrl}\n\n${card.description}`);
+      log.success(`PR aberto: ${prUrl}`);
+    } catch (err: any) {
+      const reason = err?.code === "ENOENT" ? "gh CLI não encontrado (instale o GitHub CLI e rode `gh auth login`)" : err.message;
+      prUrl = `(PR não criado: ${reason}) — branch ${branch} commitada e enviada`;
+      log.warn(prUrl);
+    }
+
+    await removeWorktree(route.path, worktreePath);
+    logHub.endRun(runId, "success", prUrl);
+    log.success(`Concluído: ${branch}`);
   } catch (err) {
     const error = err as Error & { stderr?: Buffer };
-    log.error(`Erro: ${error.message}`);
-    if (error.stderr) log.error(error.stderr.toString());
-  } finally {
-    cleanupTempImages(tempImagePaths);
+    const msg = error.stderr?.toString().trim() || error.message;
+    log.error(`Erro: ${msg} (worktree preservado: ${worktreePath})`);
+    logHub.endRun(runId, "error", msg);
   }
 }
 
-/**
- * Empurra, tratando a corrida comum onde o origin moveu entre `syncBranch` e o
- * commit do Claude. Em rejeição non-fast-forward, rebasa o commit novo em cima do
- * head remoto e retenta — nunca force-push, nunca descarta histórico.
- */
-function pushWithRebaseRetry(repoPath: string, branch: string): void {
-  try {
-    log.step(`Empurrando para origin/${branch}...`);
-    pushBranch(repoPath, branch);
-    return;
-  } catch (err) {
-    const msg = (err as Error & { stderr?: Buffer }).stderr?.toString() ?? (err as Error).message;
-    if (!/non-fast-forward|rejected|fetch first/i.test(msg)) {
-      throw err;
-    }
-    log.warn("Push rejeitado: remote moveu durante a execução. Rebasando em cima do origin...");
-  }
-
-  try {
-    pullRebase(repoPath, branch);
-  } catch (rebaseErr) {
-    abortRebase(repoPath);
-    const stderr = (rebaseErr as Error & { stderr?: Buffer }).stderr?.toString().trim();
-    throw new Error(
-      `Rebase em cima de origin/${branch} conflitou — aborted. Resolva manualmente e faça push.\n${stderr ?? ""}`,
-    );
-  }
-
-  log.step(`Retentando push para origin/${branch}...`);
-  pushBranch(repoPath, branch);
-}
-
-async function invokeClaude(cfg: WebhookConfig, card: CardContext, imagePaths: string[]): Promise<boolean> {
-  const prompt = buildWebhookPrompt(card, imagePaths);
-  const logStream = openLogStream(card.title);
-  logStream.write(`=== PROMPT ===\n${prompt}\n=== OUTPUT ===\n`);
-
-  const ok = await runClaudeSession({
-    repoPath: cfg.repo.path,
-    prompt,
-    model: cfg.claude.model,
-    sessionId: cfg.claude.sessionId,
-    onChunk: (chunk) => logStream.write(chunk),
-  });
-
-  logStream.end();
-  if (ok) {
-    log.success(`Claude Code executado! Log: ${logStream.path}`);
-  } else {
-    log.error(`Claude Code falhou. Log: ${logStream.path}`);
-  }
-  return ok;
-}
-
-/** Abre um arquivo de log por card sob `logs/`. Path guardado no stream para logging. */
-function openLogStream(cardTitle: string): fs.WriteStream & { path: string } {
+function openLogPath(repoName: string, slug: string): string {
   if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true });
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const slug = cardTitle
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/(^-|-$)/g, "")
-    .slice(0, 60);
-  const file = path.join(LOG_DIR, `${stamp}-${slug || "card"}.log`);
-  const stream = fs.createWriteStream(file, { flags: "w" }) as fs.WriteStream & { path: string };
-  stream.path = file;
-  return stream;
+  return path.join(LOG_DIR, `${stamp}-${repoName}-${slug || "card"}.log`);
 }
 
-function saveImagesToTemp(card: CardContext): string[] {
+async function saveImagesToWorktree(
+  card: CardContext,
+  worktreePath: string,
+  note: (msg: string) => void,
+): Promise<string[]> {
   const paths: string[] = [];
-
-  for (const attachment of card.attachments) {
-    if (!attachment.base64) continue;
-
+  const images = card.attachments.filter((a) => a.base64);
+  for (let i = 0; i < images.length; i++) {
+    const att = images[i];
     try {
-      const ext = attachment.mimeType.split("/")[1] ?? "png";
-      const tmpPath = path.join(os.tmpdir(), `trello-img-${attachment.id}.${ext}`);
-      fs.writeFileSync(tmpPath, Buffer.from(attachment.base64, "base64"));
-      paths.push(tmpPath);
-      log.info(`Imagem salva em: ${tmpPath}`);
+      const ext = att.mimeType.split("/")[1] ?? "png";
+      const dest = path.join(worktreePath, ".trello-images", `${i}.${ext}`);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, Buffer.from(att.base64!, "base64"));
+      paths.push(dest);
+      note(`Imagem salva: ${att.name}`);
     } catch (err) {
-      log.error(`Falha ao salvar imagem ${attachment.name}:`, err);
+      log.error(`Falha ao salvar imagem ${att.name}:`, err);
     }
   }
-
   return paths;
-}
-
-function cleanupTempImages(paths: readonly string[]): void {
-  for (const p of paths) {
-    try {
-      fs.unlinkSync(p);
-    } catch {
-      // Best-effort; o OS recupera o tmp eventualmente.
-    }
-  }
 }

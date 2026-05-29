@@ -20,8 +20,11 @@ compartilham um **core** comum:
 
 - **`trello-mcp`** — servidor MCP (stdio) que expõe a API do Trello como tools para
   Claude Code / Desktop / Cowork.
-- **`trello-webhook`** — bot reativo: webhook do Trello (comentário "ok" num card atribuído
-  a você) → Claude Code num repo fixo → o próprio Claude commita → push direto (rebase-retry).
+- **`trello-webhook`** — bot reativo: você adiciona um label a um card pelo app do Trello →
+  o bot resolve o **repo** (por label-do-repo ou por board), cria um **worktree isolado** numa
+  branch nova, roda o Claude Code, commita e **abre um PR** via `gh`. Multi-repo. Só labels
+  adicionados por você (`TRELLO_MEMBER_ID`) disparam. Serve também uma **página web de logs**
+  (`/`) com a saída do Claude ao vivo via SSE — acessível pelo ngrok (celular).
 - **`trello-agent`** — CLI ativo: `run <cards>` → classifica → worktree isolado → Claude →
   commit → push → abre PR via `gh`. Roda vários cards em paralelo.
 
@@ -65,7 +68,7 @@ src/
       pr.ts                   # abertura de PR via gh
   apps/
     mcp/{index.ts, tools.ts}
-    webhook/{server.ts, handler.ts, runner.ts}
+    webhook/{server.ts, handler.ts, runner.ts, log-hub.ts, dashboard.ts}
     agent/{index.ts, card-runner.ts}
 scripts/setup-webhook.ts
 test/pure.test.ts

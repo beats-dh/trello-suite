@@ -5,7 +5,7 @@ Três serviços de integração com Trello num único pacote, compartilhando um 
 | Bin | Tipo | Disparo | O que faz |
 |-----|------|---------|-----------|
 | `trello-mcp` | MCP server (stdio) | Claude Code/Desktop/Cowork | Expõe a API do Trello como tools |
-| `trello-webhook` | Bot reativo (Express) | Comentário "ok" num card atribuído a você | Claude num repo fixo → push direto |
+| `trello-webhook` | Bot reativo (Express) | Label adicionado a um card (pelo app) | Resolve o repo → worktree → Claude → **abre PR** (+ página web de logs) |
 | `trello-agent` | CLI ativo | `run <cards>` | Classifica → worktree → Claude → PR (paralelo) |
 
 O **core** (`src/core`) é o "MCP que serve os 2 bots": cliente Trello robusto (retry +

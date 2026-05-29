@@ -36,6 +36,8 @@ export interface ClaudeRunOptions {
   noSessionPersistence?: boolean;
   outputFormat?: "text" | "json" | "stream-json";
   verbose?: boolean;
+  /** Chamado para cada trecho de saída (já formatado) — usado para stream ao vivo (ex: página de logs). */
+  onOutput?: (text: string) => void;
 }
 
 function buildClaudeArgs(prompt: string, permissionMode: PermissionMode, options: ClaudeRunOptions): string[] {
@@ -232,6 +234,7 @@ async function runClaudePrint(
     const writeOutput = (text: string) => {
       output += text;
       out?.write(text);
+      options.onOutput?.(text);
     };
 
     const writeStreamLine = (rawLine: string) => {

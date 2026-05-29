@@ -18,5 +18,8 @@ export const IMAGE_URL_RE = /\.(png|jpe?g|gif|webp|bmp)(\?|$)/i;
  *  um filho travado pendurado para sempre. */
 export const CLAUDE_TIMEOUT_MS = 30 * 60 * 1000;
 
-/** Tipo de evento de webhook do Trello que nos interessa (comentário). */
+/** Tipo de evento de webhook do Trello: comentário em card. */
 export const TRELLO_EVENT_COMMENT_CARD = "commentCard" as const;
+
+/** Tipo de evento de webhook do Trello: label adicionado a um card (gatilho do bot). */
+export const TRELLO_EVENT_ADD_LABEL = "addLabelToCard" as const;
