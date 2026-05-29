@@ -2,6 +2,7 @@
   "name": "trello-suite",
   "version": "1.0.0",
   "description": "Suite unificada Trello: MCP server + webhook bot + CLI agent compartilhando um core comum",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "trello-mcp": "dist/apps/mcp/index.js",
