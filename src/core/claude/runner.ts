@@ -36,6 +36,9 @@ export interface ClaudeRunOptions {
   noSessionPersistence?: boolean;
   outputFormat?: "text" | "json" | "stream-json";
   verbose?: boolean;
+  /** Usa --dangerously-skip-permissions (auto-aprova edits, bash e MCP). Necessário
+   *  quando o próprio Claude faz git/gh/Trello headless. Ignora permissionMode. */
+  dangerouslySkipPermissions?: boolean;
   /** Chamado para cada trecho de saída (já formatado) — usado para stream ao vivo (ex: página de logs). */
   onOutput?: (text: string) => void;
 }
@@ -45,7 +48,12 @@ export interface ClaudeRunOptions {
 // corrompidos pelo shell, e nos deixa usar shell:true (necessário no Windows,
 // onde `claude` é um .cmd que o spawn direto não resolve → ENOENT).
 function buildClaudeArgs(permissionMode: PermissionMode, options: ClaudeRunOptions): string[] {
-  const args = ["-p", "--permission-mode", permissionMode];
+  const args = ["-p"];
+  if (options.dangerouslySkipPermissions) {
+    args.push("--dangerously-skip-permissions");
+  } else {
+    args.push("--permission-mode", permissionMode);
+  }
   if (options.model) args.push("--model", options.model);
   if (options.effort) args.push("--effort", options.effort);
   if (options.fallbackModel && options.fallbackModel !== options.model) {

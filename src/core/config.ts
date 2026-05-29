@@ -97,6 +97,8 @@ export interface RepoRoute {
   boardId?: string;
   /** Label que, sozinho, dispara E seleciona este repo (ex: "arcadia"). */
   label?: string;
+  /** Lista do Trello para onde o card é movido ao concluir (id). Opcional. */
+  doneListId?: string;
 }
 
 export interface WebhookConfig {
@@ -124,6 +126,7 @@ function loadRepoRoutes(): RepoRoute[] {
       baseBranch: optional(`WEBHOOK_REPO_${n}_BASE`, "main"),
       boardId: process.env[`WEBHOOK_REPO_${n}_BOARD`]?.trim() || undefined,
       label: process.env[`WEBHOOK_REPO_${n}_LABEL`]?.trim()?.toLowerCase() || undefined,
+      doneListId: process.env[`WEBHOOK_REPO_${n}_DONE_LIST`]?.trim() || undefined,
     });
   }
   if (routes.length === 0) {

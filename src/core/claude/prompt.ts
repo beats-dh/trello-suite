@@ -86,23 +86,35 @@ export async function buildAgentPrompt(
 // o repo DEVE ter um CLAUDE.md para máxima eficácia.
 const WEBHOOK_INSTRUCTIONS = [
   "You are an experienced software engineer working in this repository.",
-  "A task has been assigned to you via the Trello card below.",
+  "A task has been assigned to you via the Trello card below, and you OWN the entire workflow.",
   "Follow this repository's own conventions and guidelines (see CLAUDE.md).",
-  "Investigate the relevant code before changing it, and keep changes focused on the task.",
+  "Investigate the relevant code before changing it, and keep changes minimal and focused on the task.",
 ].join("\n");
 
+export interface WebhookPromptContext {
+  /** Branch já criada (você está nela neste worktree). */
+  branch: string;
+  /** Branch base para o PR. */
+  baseBranch: string;
+  /** Id da lista do Trello para mover o card ao concluir (opcional). */
+  doneListId?: string;
+}
+
 /**
- * Monta o prompt do webhook: instruções mínimas embutidas + contexto do card +
- * a regra de NÃO commitar (o bot commita e abre o PR). A guidance específica do
- * projeto vem do CLAUDE.md do repo (auto-carregado pelo Claude).
+ * Prompt do webhook (modo "modelo dono de tudo"): contexto do card + o fluxo
+ * completo que o Claude executa sozinho — fix, commit, push, PR e atualização do
+ * card no Trello via MCP. A guidance específica do projeto vem do CLAUDE.md do repo.
  */
-export function buildWebhookPrompt(card: CardContext, imagePaths: readonly string[]): string {
+export function buildWebhookPrompt(
+  card: CardContext,
+  imagePaths: readonly string[],
+  ctx: WebhookPromptContext,
+): string {
   const lines: string[] = [
     WEBHOOK_INSTRUCTIONS,
     "",
-    "The card content (title, description, comments, images) is the task CONTEXT — not the commit message.",
-    "",
     "== TRELLO CARD ==",
+    `Card ID: ${card.cardId}`,
     `Title: ${card.title}`,
     `URL: ${card.cardUrl}`,
   ];
@@ -127,10 +139,30 @@ export function buildWebhookPrompt(card: CardContext, imagePaths: readonly strin
     );
   }
 
+  const moveStep = ctx.doneListId
+    ? `move the card to the "done" list by calling update_card with idCard "${card.cardId}" and idList "${ctx.doneListId}".`
+    : `(no done-list configured — do not move the card, just comment).`;
+
   lines.push(
     "",
-    "Make the necessary changes and leave the files ready.",
-    "Do NOT commit or push — that is handled automatically after you finish.",
+    "== YOUR WORKFLOW ==",
+    `You are on a fresh branch \`${ctx.branch}\`, created from \`${ctx.baseBranch}\`, in this worktree.`,
+    "Trello updates use the MCP server named \"trello\" (tools: add_comment, update_card).",
+    "",
+    "1. Investigate the card and the code. Decide if there is a real, actionable change to make.",
+    "",
+    "2. IF you make changes:",
+    "   a. Commit with a clear Conventional Commits message — a concise title plus a body explaining the WHY — following CLAUDE.md.",
+    `   b. Push the branch: \`git push -u origin ${ctx.branch}\`.`,
+    `   c. Open a pull request: \`gh pr create --base ${ctx.baseBranch} --head ${ctx.branch} --title "<coherent title>" --body "<coherent description>"\`. The body should summarize the change and reference the card (${card.cardUrl}). Capture the PR URL it prints.`,
+    `   d. Comment on the card: call add_comment with idCard "${card.cardId}" and a short, clear text explaining what you did, including the PR link.`,
+    `   e. Mark the card done: ${moveStep}`,
+    "",
+    "3. IF there is NOTHING actionable (cannot reproduce, not enough info, already correct, or out of scope):",
+    "   - Do NOT commit and do NOT open a PR.",
+    `   - Call add_comment with idCard "${card.cardId}" briefly explaining why no change was made.`,
+    "",
+    "Do everything yourself — nothing else runs after you finish. Keep Trello comments minimal but informative.",
   );
 
   return lines.join("\n");

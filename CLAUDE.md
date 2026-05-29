@@ -22,11 +22,12 @@ compartilham um **core** comum:
   Claude Code / Desktop / Cowork.
 - **`trello-webhook`** — bot reativo: você adiciona um label a um card pelo app do Trello →
   o bot resolve o **repo** (por label-do-repo ou por board), cria um **worktree isolado** numa
-  branch nova, roda o Claude Code, commita e **abre um PR** via `gh`. Multi-repo. Só labels
+  branch nova, e entrega TODO o fluxo ao Claude: ele corrige, faz commit (Conventional Commits),
+  push, abre o PR via `gh`, e atualiza o card no Trello (comenta com o link do PR + move para a
+  lista de concluído) usando a MCP `trello`. O bot só faz setup do worktree e limpeza; o Claude
+  roda com `--dangerously-skip-permissions` para poder usar git/gh/MCP. Multi-repo. Só labels
   adicionados por você (`TRELLO_MEMBER_ID`) disparam. Serve também uma **página web de logs**
-  (`/`) com a saída do Claude ao vivo via SSE — acessível pelo ngrok (celular).
-  O prompt é mínimo de propósito; a guidance específica vem do `CLAUDE.md` do repo alvo, carregado
-  automaticamente pelo Claude. Para máxima eficácia o repo alvo deve ter um `CLAUDE.md`.
+  (`/`) com a saída do Claude ao vivo via SSE. Para máxima eficácia o repo alvo deve ter um `CLAUDE.md`.
 - **`trello-agent`** — CLI ativo: `run <cards>` → classifica → worktree isolado → Claude →
   commit → push → abre PR via `gh`. Roda vários cards em paralelo.
 

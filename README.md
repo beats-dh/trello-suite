@@ -6,7 +6,7 @@ Três serviços num único pacote Node/TypeScript, compartilhando um core comum:
 | Bin | Tipo | Disparo | O que faz |
 |-----|------|---------|-----------|
 | `trello-mcp` | Servidor MCP (stdio) | Claude Code / Desktop / Cowork | Expõe a API do Trello como ferramentas (tools) |
-| `trello-webhook` | Bot reativo (Express) | Label adicionado a um card pelo app | Resolve o repo → worktree isolado → roda o Claude → **abre um PR**. Inclui página web de logs ao vivo. |
+| `trello-webhook` | Bot reativo (Express) | Label adicionado a um card pelo app | Resolve o repo → worktree isolado → o **Claude faz tudo** (fix → commit → PR → atualiza o card). Inclui página web de logs ao vivo. |
 | `trello-agent` | CLI ativo | `run <cards>` | Classifica → worktree → Claude → PR. Vários cards em paralelo. |
 
 O **core** (`src/core`) é a base compartilhada pelos três: cliente Trello robusto
