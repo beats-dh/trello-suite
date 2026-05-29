@@ -40,8 +40,12 @@ export interface ClaudeRunOptions {
   onOutput?: (text: string) => void;
 }
 
-function buildClaudeArgs(prompt: string, permissionMode: PermissionMode, options: ClaudeRunOptions): string[] {
-  const args = ["-p", prompt, "--permission-mode", permissionMode];
+// Args SEM o prompt — o prompt vai por stdin (`-p` sem valor faz o Claude lê-lo
+// do stdin). Isso evita que prompts multi-linha com chars especiais sejam
+// corrompidos pelo shell, e nos deixa usar shell:true (necessário no Windows,
+// onde `claude` é um .cmd que o spawn direto não resolve → ENOENT).
+function buildClaudeArgs(permissionMode: PermissionMode, options: ClaudeRunOptions): string[] {
+  const args = ["-p", "--permission-mode", permissionMode];
   if (options.model) args.push("--model", options.model);
   if (options.effort) args.push("--effort", options.effort);
   if (options.fallbackModel && options.fallbackModel !== options.model) {
@@ -53,6 +57,14 @@ function buildClaudeArgs(prompt: string, permissionMode: PermissionMode, options
   if (options.outputFormat) args.push("--output-format", options.outputFormat);
   if (options.verbose) args.push("--verbose");
   return args;
+}
+
+// Quoting seguro para montar a linha de comando passada ao shell. Preserva args
+// vazios (ex: `--tools ""`) e args com chars especiais (ex: model "...[1m]").
+function quoteArg(a: string): string {
+  if (a === "") return '""';
+  if (/[^A-Za-z0-9_\-./=:,]/.test(a)) return '"' + a.replace(/"/g, '\\"') + '"';
+  return a;
 }
 
 function runHeader(label: string, cwd: string, options: ClaudeRunOptions): string {
@@ -219,10 +231,15 @@ async function runClaudePrint(
   }
 
   return new Promise<ClaudeResult>((resolve) => {
-    const child = spawn("claude", buildClaudeArgs(prompt, permissionMode, options), {
+    const command = ["claude", ...buildClaudeArgs(permissionMode, options).map(quoteArg)].join(" ");
+    const child = spawn(command, {
       cwd,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      shell: true,
+      // Remove ANTHROPIC_/CLAUDE_ herdadas: valores stale/vazios causam 401.
+      // Sem elas, o Claude Code cai no login OAuth salvo.
+      env: scrubAuthEnv({ ...process.env }),
     });
     let stdout = "";
     let stderr = "";
@@ -285,6 +302,11 @@ async function runClaudePrint(
     child.on("close", (code) => {
       finish(code ?? 0);
     });
+
+    // Prompt via stdin (ver buildClaudeArgs): evita corrupção de prompts
+    // multi-linha pelo shell e permite shell:true no Windows.
+    child.stdin?.write(prompt);
+    child.stdin?.end();
   });
 }
 
