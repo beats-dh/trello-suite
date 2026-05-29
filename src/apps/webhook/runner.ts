@@ -49,8 +49,7 @@ export async function runClaudeOnRepo(cfg: WebhookConfig, route: RepoRoute, card
 
     const imagePaths = await saveImagesToWorktree(card, worktreePath, note);
 
-    const instructions = readRepoInstructions(worktreePath, note);
-    const prompt = buildWebhookPrompt(card, imagePaths, instructions);
+    const prompt = buildWebhookPrompt(card, imagePaths);
     note(`Executando Claude (${cfg.claude.model}). Log: ${claudeLog}`);
     const result = await runClaude(worktreePath, prompt, claudeLog, {
       model: cfg.claude.model,
@@ -99,23 +98,6 @@ export async function runClaudeOnRepo(cfg: WebhookConfig, route: RepoRoute, card
     log.error(`Erro: ${msg} (worktree preservado: ${worktreePath})`);
     logHub.endRun(runId, "error", msg);
   }
-}
-
-/** Lê o `.trello-bot.md` da raiz do repo alvo (worktree), se existir. É o ponto de
- *  customização por repositório — o usuário cria esse arquivo no SEU repo. Ausente
- *  => o bot usa as instruções padrão embutidas. */
-function readRepoInstructions(worktreePath: string, note: (msg: string) => void): string | undefined {
-  const file = path.join(worktreePath, ".trello-bot.md");
-  try {
-    const content = fs.readFileSync(file, "utf8").trim();
-    if (content) {
-      note("Usando instruções de .trello-bot.md do repo");
-      return content;
-    }
-  } catch {
-    // sem arquivo — usa o padrão embutido
-  }
-  return undefined;
 }
 
 function openLogPath(repoName: string, slug: string): string {

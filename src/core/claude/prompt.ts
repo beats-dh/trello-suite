@@ -81,29 +81,24 @@ export async function buildAgentPrompt(
 
 // ── Webhook ──────────────────────────────────────────────────────────────────
 
-// Instruções padrão MÍNIMAS e genéricas, embutidas para o bot funcionar em
-// qualquer repo sem configuração. O usuário sobrescreve criando um `.trello-bot.md`
-// na raiz do seu repositório (ver `instructions` abaixo).
-export const DEFAULT_WEBHOOK_INSTRUCTIONS = [
+// Instruções MÍNIMAS embutidas. Toda a guidance específica do projeto vem do
+// CLAUDE.md do repo alvo, carregado automaticamente pelo Claude Code — por isso
+// o repo DEVE ter um CLAUDE.md para máxima eficácia.
+const WEBHOOK_INSTRUCTIONS = [
   "You are an experienced software engineer working in this repository.",
   "A task has been assigned to you via the Trello card below.",
-  "Follow this repository's own conventions and guidelines (e.g. CLAUDE.md, if present).",
+  "Follow this repository's own conventions and guidelines (see CLAUDE.md).",
   "Investigate the relevant code before changing it, and keep changes focused on the task.",
 ].join("\n");
 
 /**
- * Monta o prompt do webhook. A "cabeça" (instruções de como trabalhar) vem do
- * `.trello-bot.md` do repo quando fornecido em `instructions`, senão usa o padrão
- * embutido. O contexto do card e a regra de NÃO commitar ficam sempre no código.
+ * Monta o prompt do webhook: instruções mínimas embutidas + contexto do card +
+ * a regra de NÃO commitar (o bot commita e abre o PR). A guidance específica do
+ * projeto vem do CLAUDE.md do repo (auto-carregado pelo Claude).
  */
-export function buildWebhookPrompt(
-  card: CardContext,
-  imagePaths: readonly string[],
-  instructions?: string,
-): string {
-  const head = instructions?.trim() || DEFAULT_WEBHOOK_INSTRUCTIONS;
+export function buildWebhookPrompt(card: CardContext, imagePaths: readonly string[]): string {
   const lines: string[] = [
-    head,
+    WEBHOOK_INSTRUCTIONS,
     "",
     "The card content (title, description, comments, images) is the task CONTEXT — not the commit message.",
     "",
