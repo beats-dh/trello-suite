@@ -246,8 +246,9 @@ async function runClaudePrint(
       windowsHide: true,
       shell: true,
       // Remove ANTHROPIC_/CLAUDE_ herdadas: valores stale/vazios causam 401.
-      // Sem elas, o Claude Code cai no login OAuth salvo.
-      env: scrubAuthEnv({ ...process.env }),
+      // Sem elas, o Claude Code cai no login OAuth salvo. TRELLO_BOT_RUN sinaliza
+      // hooks interativos do usuário (ex: enforce-plan-completion) a se ignorarem.
+      env: { ...scrubAuthEnv({ ...process.env }), TRELLO_BOT_RUN: "1" },
     });
     let stdout = "";
     let stderr = "";

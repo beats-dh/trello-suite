@@ -148,7 +148,7 @@ export function loadWebhookConfig(): WebhookConfig {
       ngrokUrl: required("NGROK_URL"),
     },
     claude: {
-      model: optional("WEBHOOK_CLAUDE_MODEL", "claude-opus-4-7[1m]"),
+      model: optional("WEBHOOK_CLAUDE_MODEL", "claude-opus-4-8[1m]"),
     },
     git: {
       userName: optional("GIT_USER_NAME", "Claude Bot"),
