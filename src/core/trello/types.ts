@@ -87,6 +87,7 @@ export interface TrelloAction {
     card?: TrelloCardStub;
     board?: TrelloBoard;
     list?: TrelloList;
+    label?: { id: string; name: string; color: string | null };
     idMember?: string;
     member?: TrelloMember;
     text?: string;
@@ -104,6 +105,7 @@ export interface TrelloWebhookPayload {
 
 /** Snapshot de tudo que o runner precisa para produzir um commit. */
 export interface CardContext {
+  cardId: string;
   title: string;
   description: string;
   comments: TrelloComment[];

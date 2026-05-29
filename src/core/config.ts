@@ -83,34 +83,75 @@ export function loadTrelloConfig(requireBoard = false): TrelloConfig {
 
 // ── Webhook bot ───────────────────────────────────────────────────────────--
 
+/**
+ * Uma rota de repositório: como um card vira trabalho num repo específico.
+ * Um card é roteado a esta rota quando o label adicionado === `label`, OU quando
+ * o label adicionado === o label-gatilho genérico E o card está no board `boardId`.
+ */
+export interface RepoRoute {
+  /** Nome curto identificador (ex: "arcadia"). Usado em branch/logs. */
+  name: string;
+  path: string;
+  baseBranch: string;
+  /** Board do Trello que mapeia para este repo (usado com o label-gatilho genérico). */
+  boardId?: string;
+  /** Label que, sozinho, dispara E seleciona este repo (ex: "arcadia"). */
+  label?: string;
+}
+
 export interface WebhookConfig {
-  trello: Omit<TrelloConfig, "boardId"> & { boardId: string; memberId: string };
-  repo: { path: string; branch: string };
+  trello: Omit<TrelloConfig, "boardId"> & { memberId: string };
+  /** Label-gatilho genérico: dispara e resolve o repo pelo board do card. Opcional. */
+  triggerLabel?: string;
+  repos: RepoRoute[];
   server: { port: number; ngrokUrl: string };
-  claude: { sessionId: string; model: string };
+  claude: { model: string };
   git: { userName: string; userEmail: string };
+  /** Se setado, a página de logs exige ?token=<este valor>. Vazio = pública. */
+  logViewToken?: string;
+}
+
+/** Lê rotas de repo indexadas: WEBHOOK_REPO_<n>_{NAME,PATH,BASE,BOARD,LABEL}.
+ *  Varre a partir de n=1 até faltar PATH. Falha se nenhuma rota for definida. */
+function loadRepoRoutes(): RepoRoute[] {
+  const routes: RepoRoute[] = [];
+  for (let n = 1; ; n++) {
+    const path = process.env[`WEBHOOK_REPO_${n}_PATH`]?.trim();
+    if (!path) break;
+    routes.push({
+      name: optional(`WEBHOOK_REPO_${n}_NAME`, `repo${n}`),
+      path,
+      baseBranch: optional(`WEBHOOK_REPO_${n}_BASE`, "main"),
+      boardId: process.env[`WEBHOOK_REPO_${n}_BOARD`]?.trim() || undefined,
+      label: process.env[`WEBHOOK_REPO_${n}_LABEL`]?.trim()?.toLowerCase() || undefined,
+    });
+  }
+  if (routes.length === 0) {
+    throw new Error(
+      "Nenhuma rota de repo configurada. Defina ao menos WEBHOOK_REPO_1_PATH (veja .env.example).",
+    );
+  }
+  return routes;
 }
 
 export function loadWebhookConfig(): WebhookConfig {
-  const trello = loadTrelloConfig(true);
+  const trello = loadTrelloConfig(false);
   return {
-    trello: { ...trello, boardId: trello.boardId!, memberId: required("TRELLO_MEMBER_ID") },
-    repo: {
-      path: required("WEBHOOK_REPO_PATH"),
-      branch: optional("WEBHOOK_REPO_BRANCH", "main"),
-    },
+    trello: { apiKey: trello.apiKey, token: trello.token, memberId: required("TRELLO_MEMBER_ID") },
+    triggerLabel: process.env.WEBHOOK_TRIGGER_LABEL?.trim()?.toLowerCase() || undefined,
+    repos: loadRepoRoutes(),
     server: {
       port: parsePort(optional("PORT", "3000")),
       ngrokUrl: required("NGROK_URL"),
     },
     claude: {
-      sessionId: required("BOT_SESSION_ID"),
       model: optional("WEBHOOK_CLAUDE_MODEL", "claude-opus-4-7[1m]"),
     },
     git: {
       userName: optional("GIT_USER_NAME", "Claude Bot"),
       userEmail: optional("GIT_USER_EMAIL", "claude-bot@local"),
     },
+    logViewToken: process.env.LOG_VIEW_TOKEN?.trim() || undefined,
   };
 }
 

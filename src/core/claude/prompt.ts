@@ -111,7 +111,11 @@ export function buildWebhookPrompt(card: CardContext, imagePaths: readonly strin
     );
   }
 
-  lines.push("", "Execute a tarefa descrita no card. Ao terminar, faz commit.");
+  lines.push(
+    "",
+    "Execute a tarefa descrita no card. Deixe os arquivos prontos para commit.",
+    "NÃO faça commit nem push — isso é feito automaticamente após você terminar.",
+  );
 
   return lines.join("\n");
 }

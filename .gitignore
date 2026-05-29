@@ -4,3 +4,5 @@ logs/
 claude-logs/
 .env
 *.log
+# Contém token do Trello em texto plano
+apply-mcp-config.ps1
